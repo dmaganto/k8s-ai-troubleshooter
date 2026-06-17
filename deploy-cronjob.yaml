@@ -1,0 +1,78 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: aws-bedrock-credentials
+  namespace: default
+type: Opaque
+data:
+  # REMPLAZA ESTOS VALORES: Deben estar codificados en base64.
+  # En tu terminal puedes hacerlo con: echo -n "TU_VALOR" | base64
+  access-key-id: dXNlci1hY2Nlc3Mta2V5LWlkLWdvZXktaGVyZQ== # Ejemplo en base64
+  secret-access-key: dXNlci1zZWNyZXQtYWNjZXNzLWtleS1nb2VzLWhlcmU= # Ejemplo en base64
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: pod-checker-sa
+  namespace: default
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: pod-checker-role
+rules:
+- apiGroups: [""]
+  resources: ["pods", "pods/log", "namespaces"]
+  verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: pod-checker-rb
+subjects:
+- kind: ServiceAccount
+  name: pod-checker-sa
+  namespace: default
+roleRef:                     # <--- Revisa que esta sección esté completa así:
+  kind: ClusterRole
+  name: pod-checker-role
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: k8s-pod-ai-troubleshooter
+  namespace: default
+spec:
+  schedule: "*/30 * * * *" # Se ejecuta cada 30 minutos
+  jobTemplate:
+    spec:
+      template:
+        spec:
+          serviceAccountName: pod-checker-sa
+          restartPolicy: OnFailure
+          containers:
+          - name: troubleshooter
+            image: mytest:v1 # Cambia por tu imagen real
+            imagePullPolicy: IfNotPresent
+            env:
+            # Configuración de los filtros de K8s
+            - name: TARGET_NAMESPACES
+              value: "default,production,staging"
+            - name: EXCLUDED_POD_KEYWORDS
+              value: "nginx-ingress,prometheus,grafana"
+            
+            # Configuración de credenciales de AWS Bedrock
+            # (Si usas EKS, lo ideal es usar IRSA / IAM Roles Anywhere en lugar de variables fijas)
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: aws-bedrock-credentials
+                  key: access-key-id
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: aws-bedrock-credentials
+                  key: secret-access-key
+            - name: AWS_DEFAULT_REGION
+              value: "us-east-1" # Asegúrate de que Nova Micro esté disponible en la región elegida
